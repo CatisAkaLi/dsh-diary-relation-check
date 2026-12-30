@@ -21,6 +21,7 @@ import {
   buildMigrationHint,
   buildPeriodicHint,
   buildReminder,
+  buildTodoContext,
   buildTodayHint,
   compute,
   dateStr,
@@ -1112,6 +1113,41 @@ test('配了 engineeringDir 时，每轮记忆背景带上工程记忆规矩', (
     assert.match(text, /目录：/)
     assert.match(text, /2026-11-04-测试\.md/)
     assert.match(text, /_进行中\.md/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('配了 todoFile 时，每轮记忆背景列编号待办和状态', () => {
+  const dir = makeDir()
+  try {
+    writeFileSync(join(dir, '2026-11-04-日记.md'), 'a')
+    const todo = join(dir, '_待办.md')
+    writeFileSync(
+      todo,
+      [
+        '# 待办清单',
+        '',
+        '## 1. 第一件事',
+        '',
+        '**状态**：还没做',
+        '',
+        '## 2. 第二件事',
+        '',
+        '**状态**：做完了',
+        '',
+        '## 附：这几天做完的',
+        '',
+        '- 不该出现在待办里',
+      ].join('\n')
+    )
+    const cfg = normalizeConfig({ diaryDir: dir, todoFile: todo })
+    const text = buildMemoryContext(cfg)
+    assert.match(text, /### 待办/)
+    assert.match(text, /1\. 第一件事 —— 状态：还没做/)
+    assert.match(text, /2\. 第二件事 —— 状态：做完了/)
+    assert.doesNotMatch(text, /不该出现在待办里/)
+    assert.match(buildTodoContext(cfg), /做完了把对应条目的状态改掉/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
