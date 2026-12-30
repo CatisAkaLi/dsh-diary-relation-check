@@ -308,7 +308,12 @@ test('确认过关系后，下一次只复核断没断', () => {
   try {
     mkdirSync(dir, { recursive: true })
     writeAt(join(dir, '2026-11-05-日记.md'), '# 今天\n', new Date())
-    const cfg = normalizeConfig({ diaryDir: dir, stateFile: join(base, 'state.json') })
+    const cfg = normalizeConfig({
+      diaryDir: dir,
+      stateFile: join(base, 'state.json'),
+      checkMode: 'auto',
+      autoCheckDays: 30,
+    })
     writeFileSync(
       cfg.stateFile,
       JSON.stringify({
@@ -333,7 +338,12 @@ test('关系破裂后，下一次回到四档判断', () => {
   try {
     mkdirSync(dir, { recursive: true })
     writeAt(join(dir, '2026-11-05-日记.md'), '# 今天\n', new Date())
-    const cfg = normalizeConfig({ diaryDir: dir, stateFile: join(base, 'state.json') })
+    const cfg = normalizeConfig({
+      diaryDir: dir,
+      stateFile: join(base, 'state.json'),
+      checkMode: 'auto',
+      autoCheckDays: 30,
+    })
     writeFileSync(
       cfg.stateFile,
       JSON.stringify({
@@ -681,19 +691,25 @@ test('initFileName 不是日日记格式时报错', () => {
 
 // ───────────────────────── 触发与提醒 ─────────────────────────
 
-test('日日记比上次判断新时给出提醒，判断后安静', () => {
+test('默认不因记忆更新自动提醒，手动排队后给出提醒', () => {
   const dir = makeDir()
   try {
     const file = join(dir, '2026-11-04-日记.md')
     writeAt(file, '今天的事', new Date(2026, 10, 4, 10, 0))
 
     const cfg = normalizeConfig({ diaryDir: dir })
-    const now = new Date(2026, 10, 4, 20, 0)
 
     setState(cfg, new Date(2026, 10, 4, 12, 0).getTime())
     assert.equal(__selfCheck({ diaryDir: dir }).text.includes('记忆有更新'), false)
 
-    setState(cfg, new Date(2026, 10, 4, 9, 0).getTime())
+    writeFileSync(
+      cfg.stateFile,
+      JSON.stringify({
+        lastCheckMs: new Date(2026, 10, 4, 9, 0).getTime(),
+        pendingCheck: true,
+        pendingCheckAt: Date.now(),
+      })
+    )
     const text = __selfCheck({ diaryDir: dir }).text
     assert.match(text, /记忆有更新/)
     assert.match(text, /2026-11-04-日记\.md/)
@@ -702,14 +718,21 @@ test('日日记比上次判断新时给出提醒，判断后安静', () => {
   }
 })
 
-test('周记更新也会触发提醒', () => {
+test('周记更新也会在手动检查时列出', () => {
   const dir = makeDir()
   try {
     writeAt(join(dir, '2026-11-03-日记.md'), 'a', new Date(2026, 10, 3, 10, 0))
     writeAt(join(dir, '2026-W44-周记.md'), 'b', new Date(2026, 10, 4, 10, 0))
 
     const cfg = normalizeConfig({ diaryDir: dir })
-    setState(cfg, new Date(2026, 10, 4, 9, 0).getTime())
+    writeFileSync(
+      cfg.stateFile,
+      JSON.stringify({
+        lastCheckMs: new Date(2026, 10, 4, 9, 0).getTime(),
+        pendingCheck: true,
+        pendingCheckAt: Date.now(),
+      })
+    )
     const check = __selfCheck({ diaryDir: dir })
     assert.match(check.text, /记忆有更新/)
     assert.match(check.text, /2026-W44-周记\.md  ← 有更新/)
@@ -851,7 +874,7 @@ test('周日且本周周记没写，提醒写周记', () => {
 
     const text = buildPeriodicHint(cfg, due, now)
     assert.match(text, /周记/)
-    assert.match(text, /写成索引/)
+    assert.match(text, /不是写索引/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -1033,6 +1056,62 @@ test('__selfCheck 返回分层字段', () => {
     assert.equal(check.days.length, 1)
     assert.ok('layers' in check)
     assert.ok('foreign' in check)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ───────────────────────── 手动 / 自动 / 工程记忆 ─────────────────────────
+
+test('自动模式：周期到了才检查，没到期不检查', () => {
+  const dir = makeDir()
+  try {
+    writeAt(join(dir, '2026-11-04-日记.md'), 'a', new Date(2026, 10, 4, 10, 0))
+    const cfg = normalizeConfig({ diaryDir: dir, checkMode: 'auto', autoCheckDays: 365 })
+    const now = new Date(2026, 10, 4, 20, 0)
+
+    writeFileSync(cfg.stateFile, JSON.stringify({ lastCheckMs: new Date(2026, 9, 1).getTime() }))
+    assert.doesNotMatch(compute(cfg, now), /记忆有更新/)
+
+    writeFileSync(cfg.stateFile, JSON.stringify({ lastCheckMs: new Date(2025, 10, 4).getTime() }))
+    assert.match(compute(cfg, now), /记忆有更新/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('手动排队的检查过期后不再提醒', () => {
+  const dir = makeDir()
+  try {
+    writeAt(join(dir, '2026-11-04-日记.md'), 'a', new Date(2026, 10, 4, 10, 0))
+    const cfg = normalizeConfig({ diaryDir: dir })
+    writeFileSync(
+      cfg.stateFile,
+      JSON.stringify({
+        lastCheckMs: new Date(2026, 10, 4, 9, 0).getTime(),
+        pendingCheck: true,
+        pendingCheckAt: new Date(2026, 10, 4, 10, 0).getTime(),
+      })
+    )
+    assert.doesNotMatch(compute(cfg, new Date(2026, 10, 4, 20, 0)), /记忆有更新/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('配了 engineeringDir 时，每轮记忆背景带上工程记忆规矩', () => {
+  const dir = makeDir()
+  const eng = join(dir, '工程记忆')
+  try {
+    mkdirSync(eng, { recursive: true })
+    writeFileSync(join(eng, '2026-11-04-测试.md'), 'x')
+    writeFileSync(join(dir, '2026-11-04-日记.md'), 'a')
+    const cfg = normalizeConfig({ diaryDir: dir, engineeringDir: eng })
+    const text = buildMemoryContext(cfg)
+    assert.match(text, /### 工程记忆/)
+    assert.match(text, /目录：/)
+    assert.match(text, /2026-11-04-测试\.md/)
+    assert.match(text, /_进行中\.md/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
