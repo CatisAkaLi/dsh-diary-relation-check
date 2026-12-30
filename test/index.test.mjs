@@ -1148,6 +1148,8 @@ test('配了 todoFile 时，每轮记忆背景列编号待办和状态', () => {
     assert.match(text, /2\. 第二件事 —— 状态：做完了/)
     assert.doesNotMatch(text, /不该出现在待办里/)
     assert.match(buildTodoContext(cfg), /做完了把对应条目的状态改掉/)
+    assert.match(buildTodoContext(cfg), /当场追加进这个文件/)
+    assert.match(buildTodoContext(cfg), /会话开始时先看一眼待办/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
